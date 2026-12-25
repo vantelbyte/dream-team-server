@@ -95,6 +95,16 @@ function sanitizeSquad(raw) {
   return out.length ? out : null;
 }
 
+function othersInRoom(r, exceptId) {
+  const out = [];
+  for (const p of r.players.values()) {
+    if (p.id === exceptId) continue;
+    const c = clients.get(p.id);
+    if (c) out.push(c);
+  }
+  return out;
+}
+
 function remainingSeconds(r) {
   if (!r.startedAt) return MATCH_SECONDS;
   return Math.max(0, MATCH_SECONDS - Math.floor((Date.now() - r.startedAt) / 1000));
@@ -206,7 +216,7 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
-      version: 5,
+      version: 6,
       locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
@@ -356,6 +366,37 @@ wss.on('connection', (ws, req) => {
         }
         break;
       }
+      case 'state': {
+        // حركة اللاعب: بتتبعت للطرف التاني زي ما هي (السيرفر مش بيحسب ماتش اللاعبين)
+        const r = rooms.get(c.room);
+        if (!r || r.state !== 'playing') break;
+        const num = v => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-500, Math.min(500, Math.round(v * 100) / 100)) : 0);
+        const msg = {
+          t: 'state',
+          id: c.id,
+          x: num(m.x), y: num(m.y), vx: num(m.vx), vy: num(m.vy),
+          anim: (typeof m.anim === 'string' ? m.anim.trim().slice(0, 16) : ''),
+          k: (Number.isInteger(m.k) && m.k >= 0 ? m.k : 0),
+        };
+        for (const oc of othersInRoom(r, c.id)) send(oc, msg);
+        stats.statesRelayed = (stats.statesRelayed || 0) + 1;
+        break;
+      }
+      case 'score': {
+        // السيرفر هو الحكم: بيجمع الأهداف ويبعت السكور المؤكد للطرفين
+        const r = rooms.get(c.room);
+        if (!r) break;
+        let changed = false;
+        if (m.goal === 'h' || m.goal === 'a') {
+          if (r.score[m.goal] < 99) { r.score[m.goal]++; changed = true; }
+        } else if (Number.isInteger(m.h) && Number.isInteger(m.a) && m.h >= 0 && m.a >= 0) {
+          // قبول السكور من العميل بس لو زايد هدف واحد بالظبط عن اللي عند السيرفر
+          if (m.h === r.score.h + 1 && m.a === r.score.a) { r.score.h = m.h; changed = true; }
+          else if (m.a === r.score.a + 1 && m.h === r.score.h) { r.score.a = m.a; changed = true; }
+        }
+        broadcast(r, { t: 'score', h: r.score.h, a: r.score.a, changed });
+        break;
+      }
       case 'ping':
         send(c, { t: 'pong', id: m.id, srv: Date.now() });
         break;
@@ -383,6 +424,14 @@ setInterval(() => {
   const start = process.hrtime.bigint();
   for (const r of rooms.values()) {
     if (r.state !== 'playing') continue;
+    // ماتش لاعبين حقيقيين: الموبايل بيشغّل الماتش، فالسيرفر مش بيحسب مواقع ولا بيبعت snap
+    if (r.bots.size === 0) {
+      if (remainingSeconds(r) === 0) {
+        r.state = 'lobby';
+        broadcast(r, { t: 'fulltime', score: r.score, room: roomView(r) });
+      }
+      continue;
+    }
     const b = r.ball;
     const now = Date.now();
     if (r.freezeUntil && now < r.freezeUntil) { r.tick++; broadcast(r, { t: 'snap', k: r.tick, b: [0, 0], s: [r.score.h, r.score.a], p: [...r.players.values(), ...r.bots.values()].map(p => [p.id, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]), left: Math.max(0, MATCH_SECONDS - Math.floor((now - r.startedAt) / 1000)) }); continue; }

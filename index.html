@@ -119,6 +119,8 @@
 (() => {
   const $ = id => document.getElementById(id);
   let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0, pendingBot = false, vsBot = false, locked = false, authed = false;
+  // الماتش بيشتغل محلياً: بنحسب مكان لاعبي هنا، والخصم بيجي من رسايل state
+  let me = { x: -20, y: 0, vx: 0, vy: 0, anim: 'idle' }, opp = null, myTeam = 'h', lastSnapAt = 0;
   let key = null; // WASD/arrows state
   const canvas = $('pitch'), ctx = canvas.getContext('2d');
 
@@ -159,11 +161,20 @@
       }
       else if (m.t === 'lobby') renderRooms(m.rooms);
       else if (m.t === 'room') {
-        room = m.room; renderRoom();
+        room = m.room;
+        const mine = room.players.find(p => p.id === myId);
+        if (mine) myTeam = mine.team;
+        renderRoom();
         if (pendingBot) { pendingBot = false; ws.send(JSON.stringify({ t: 'playbot' })); }
       }
-      else if (m.t === 'kickoff') { room = m.room; vsBot = !!m.vsBot || (room && room.bots > 0); renderRoom(); }
-      else if (m.t === 'snap') draw(m);
+      else if (m.t === 'kickoff') {
+        room = m.room; vsBot = !!m.vsBot || (room && room.bots > 0);
+        me.x = myTeam === 'h' ? -20 : 20; me.y = 0; opp = null; lastSnapAt = 0;
+        renderRoom();
+      }
+      else if (m.t === 'state') { if (m.id !== myId) opp = { x: m.x, y: m.y, anim: m.anim }; }
+      else if (m.t === 'score') { if (room) { room.score = { h: m.h, a: m.a }; $('score').textContent = m.h + ' - ' + m.a; } }
+      else if (m.t === 'snap') { lastSnapAt = performance.now(); draw(m); }
       else if (m.t === 'pong') {
         const sent = pings.get(m.id);
         if (sent) { pingMs = Math.round(performance.now() - sent); pings.delete(m.id); }
@@ -212,6 +223,24 @@
     const d = $('chat'); d.textContent += s + '\n'; d.scrollTop = d.scrollHeight;
   }
 
+  function drawLocal() {
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#123c22'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2;
+    ctx.strokeRect(10, 10, W - 20, H - 20);
+    ctx.beginPath(); ctx.moveTo(W / 2, 10); ctx.lineTo(W / 2, H - 10); ctx.stroke();
+    ctx.beginPath(); ctx.arc(W / 2, H / 2, 45, 0, Math.PI * 2); ctx.stroke();
+    const sx = x => W / 2 + (x / 52) * (W / 2 - 20);
+    const sy = y => H / 2 + (y / 34) * (H / 2 - 20);
+    if (opp) {
+      ctx.beginPath(); ctx.fillStyle = '#7fb8ff';
+      ctx.arc(sx(opp.x), sy(opp.y), 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.beginPath(); ctx.fillStyle = '#f3c74f';
+    ctx.arc(sx(me.x), sy(me.y), 7, 0, Math.PI * 2); ctx.fill();
+  }
+
   function draw(m) {
     const W = canvas.width, H = canvas.height;
     ctx.clearRect(0, 0, W, H);
@@ -239,6 +268,15 @@
     let x = 0, y = 0;
     if (key) { for (const k of key) { if (k === 'a' || k === 'ArrowLeft') x -= 1; if (k === 'd' || k === 'ArrowRight') x += 1; if (k === 'w' || k === 'ArrowUp') y -= 1; if (k === 's' || k === 'ArrowDown') y += 1; } }
     ws.send(JSON.stringify({ t: 'input', x, y }));
+    // حركة محلية (نفس سرعة السيرفر القديم) + بعت الحالة للخصم
+    if (room) {
+      me.vx = x * 18; me.vy = y * 18;
+      me.x = Math.max(-52, Math.min(52, me.x + me.vx * 0.1));
+      me.y = Math.max(-34, Math.min(34, me.y + me.vy * 0.1));
+      me.anim = (x || y) ? 'run' : 'idle';
+      ws.send(JSON.stringify({ t: 'state', x: me.x, y: me.y, vx: me.vx, vy: me.vy, anim: me.anim, k: ++seq }));
+      if (!vsBot) drawLocal();
+    }
   }, 100);
 
   setInterval(() => {
