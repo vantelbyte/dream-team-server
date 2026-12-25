@@ -235,14 +235,14 @@
 
   // input at 10 Hz
   setInterval(() => {
-    if (!ws || ws.readyState !== 1) return;
+    if (!authed || !ws || ws.readyState !== 1) return;
     let x = 0, y = 0;
     if (key) { for (const k of key) { if (k === 'a' || k === 'ArrowLeft') x -= 1; if (k === 'd' || k === 'ArrowRight') x += 1; if (k === 'w' || k === 'ArrowUp') y -= 1; if (k === 's' || k === 'ArrowDown') y += 1; } }
     ws.send(JSON.stringify({ t: 'input', x, y }));
   }, 100);
 
   setInterval(() => {
-    if (!ws || ws.readyState !== 1) return;
+    if (!authed || !ws || ws.readyState !== 1) return;
     const id = 'p' + (++seq);
     pings.set(id, performance.now());
     ws.send(JSON.stringify({ t: 'ping', id }));
