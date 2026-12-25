@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Dream Team 2027 — سيرفر تجريبي</title>
+<style>
+  :root { --bg:#0b1220; --card:#141d31; --line:#22304d; --green:#1f8a4c; --txt:#e8eefc; --dim:#8ea0c4; --gold:#f3c74f; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; align-items:center; gap:8px; padding:10px 12px; background:linear-gradient(90deg,#0f1a2e,#16233c); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header b { font-size:15px; }
+  .pill { font-size:11px; padding:3px 8px; border-radius:999px; background:#0d2033; border:1px solid var(--line); color:var(--dim); }
+  .pill.ok { color:#7ef2a8; border-color:#1f6b40; }
+  .pill.bad { color:#ff9d9d; border-color:#7a2b2b; }
+  main { padding:12px; display:grid; gap:12px; max-width:820px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; }
+  h2 { margin:0 0 10px; font-size:14px; color:var(--gold); font-weight:700; }
+  label { font-size:12px; color:var(--dim); display:block; margin-bottom:4px; }
+  input { width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:#0d1526; color:var(--txt); font-size:15px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; }
+  .row > * { flex:1 1 140px; }
+  button { padding:11px 14px; border-radius:10px; border:0; background:var(--green); color:#fff; font-size:14px; font-weight:700; }
+  button.alt { background:#1d2b46; border:1px solid var(--line); }
+  button:disabled { opacity:.45; }
+  ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  li { display:flex; align-items:center; justify-content:space-between; gap:8px; background:#0e1729; border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:13px; }
+  li .meta { color:var(--dim); font-size:11px; }
+  canvas { width:100%; height:auto; border-radius:12px; background:#0f2a19; display:block; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:12px; color:var(--dim); }
+  .grid2 b { color:var(--txt); font-size:15px; display:block; }
+  #chat { max-height:120px; overflow:auto; font-size:12px; color:var(--dim); }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; }
+  .tabs button { flex:1; background:#0e1729; border:1px solid var(--line); color:var(--dim); font-size:12px; padding:8px; }
+  .tabs button.on { background:#1d2b46; color:var(--txt); border-color:#3b5480; }
+</style>
+</head>
+<body>
+<header>
+  <b>Dream Team 2027 · سيرفر أونلاين</b>
+  <span id="conn" class="pill">غير متصل</span>
+  <span id="ping" class="pill">— ms</span>
+  <span id="cnow" class="pill">0</span>
+</header>
+
+<main>
+  <div class="card" id="loginCard">
+    <h2>ادخل السيرفر</h2>
+    <label for="name">اسمك في اللعبة</label>
+    <input id="name" maxlength="20" placeholder="مثال: Adam5XD" value="">
+    <div class="row" style="margin-top:10px">
+      <button id="btnCreate">اعمل غرفة</button>
+      <button id="btnSolo" class="alt">جرّب غرفة لوحدك</button>
+    </div>
+  </div>
+
+  <div class="card" id="lobbyCard">
+    <h2>الغرف المتاحة</h2>
+    <ul id="rooms"><li><span>مفيش غرف لسه</span><span class="meta">اعمل واحدة</span></li></ul>
+    <button id="btnRefresh" class="alt" style="margin-top:10px;width:100%">تحديث</button>
+  </div>
+
+  <div class="card" id="roomCard" style="display:none">
+    <h2 id="roomTitle">غرفة</h2>
+    <div class="grid2" style="margin-bottom:10px">
+      <div>لاعبين<b id="pcount">0</b></div>
+      <div>السكور<b id="score">0 - 0</b></div>
+      <div>دقايق متبقية<b id="left">—</b></div>
+      <div>البنج<b id="ping2">—</b></div>
+    </div>
+    <canvas id="pitch" width="640" height="400"></canvas>
+    <div class="row" style="margin-top:10px">
+      <button id="btnStart">ابدأ ماتش</button>
+      <button id="btnLeave" class="alt">اطلع</button>
+    </div>
+    <h2 style="margin-top:14px">اللاعبين</h2>
+    <ul id="players"></ul>
+    <h2 style="margin-top:14px">شات</h2>
+    <div id="chat"></div>
+    <div class="row" style="margin-top:8px">
+      <input id="chatIn" placeholder="اكتب رسالة" style="flex:3 1 200px">
+      <button id="btnChat" class="alt" style="flex:0 0 80px">ابعت</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>حالة السيرفر (لحظي)</h2>
+    <div class="grid2" id="stats">…</div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0;
+  let key = null; // WASD/arrows state
+  const canvas = $('pitch'), ctx = canvas.getContext('2d');
+
+  function url() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    return proto + '://' + location.host;
+  }
+
+  function connect() {
+    ws = new WebSocket(url());
+    ws.onopen = () => {
+      $('conn').textContent = 'متصل'; $('conn').className = 'pill ok';
+      ws.send(JSON.stringify({ t: 'hello', name: $('name').value || undefined }));
+    };
+    ws.onclose = () => {
+      $('conn').textContent = 'غير متصل'; $('conn').className = 'pill bad';
+      setTimeout(connect, 2000);
+    };
+    ws.onmessage = ev => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.t === 'welcome') { myId = m.id; renderRooms(m.rooms); }
+      else if (m.t === 'lobby') renderRooms(m.rooms);
+      else if (m.t === 'room') { room = m.room; renderRoom(); }
+      else if (m.t === 'kickoff') { room = m.room; renderRoom(); }
+      else if (m.t === 'snap') draw(m);
+      else if (m.t === 'pong') {
+        const sent = pings.get(m.id);
+        if (sent) { pingMs = Math.round(performance.now() - sent); pings.delete(m.id); }
+      }
+      else if (m.t === 'chat') addChat(m.from + ': ' + m.m);
+      else if (m.t === 'fulltime') { addChat('نهاية الماتش ' + m.score.h + ' - ' + m.score.a); room = m.room; renderRoom(); }
+      else if (m.t === 'err') addChat('⚠ ' + m.msg);
+    };
+  }
+
+  function renderRooms(list) {
+    const ul = $('rooms'); ul.innerHTML = '';
+    if (!list || !list.length) { ul.innerHTML = '<li><span>مفيش غرف لسه</span><span class="meta">اعمل واحدة</span></li>'; return; }
+    for (const r of list) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>غرفة ' + r.id + ' <span class="meta">' + (r.state === 'playing' ? 'شغالة' : 'لوبي') + '</span></span>' +
+                     '<span class="meta">' + r.count + '/' + r.cap + '</span>';
+      const b = document.createElement('button');
+      b.textContent = 'دخول'; b.style.padding = '6px 10px'; b.style.fontSize = '12px';
+      b.onclick = () => ws.send(JSON.stringify({ t: 'join', room: r.id, name: $('name').value }));
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+  }
+
+  function renderRoom() {
+    $('loginCard').style.display = 'none';
+    $('roomCard').style.display = '';
+    $('roomTitle').textContent = 'غرفة ' + room.id + ' — ' + room.name;
+    $('pcount').textContent = room.count + '/' + room.cap;
+    $('score').textContent = room.score.h + ' - ' + room.score.a;
+    const ul = $('players'); ul.innerHTML = '';
+    for (const p of room.players) {
+      const li = document.createElement('li');
+      li.innerHTML = '<span>' + p.name + (p.id === myId ? ' (انت)' : '') + '</span><span class="meta">' + (p.team === 'h' ? 'فريقي' : 'الخصم') + '</span>';
+      ul.appendChild(li);
+    }
+  }
+
+  function addChat(s) {
+    const d = $('chat'); d.textContent += s + '\n'; d.scrollTop = d.scrollHeight;
+  }
+
+  function draw(m) {
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#123c22'; ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 2;
+    ctx.strokeRect(10, 10, W - 20, H - 20);
+    ctx.beginPath(); ctx.moveTo(W / 2, 10); ctx.lineTo(W / 2, H - 10); ctx.stroke();
+    ctx.beginPath(); ctx.arc(W / 2, H / 2, 45, 0, Math.PI * 2); ctx.stroke();
+    const sx = x => W / 2 + (x / 52) * (W / 2 - 20);
+    const sy = y => H / 2 + (y / 34) * (H / 2 - 20);
+    for (const [id, x, y] of m.p) {
+      ctx.beginPath();
+      ctx.fillStyle = id === myId ? '#f3c74f' : '#7fb8ff';
+      ctx.arc(sx(x), sy(y), id === myId ? 7 : 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.beginPath(); ctx.fillStyle = '#fff';
+    ctx.arc(sx(m.b[0]), sy(m.b[1]), 4, 0, Math.PI * 2); ctx.fill();
+    $('score').textContent = m.s[0] + ' - ' + m.s[1];
+    $('left').textContent = Math.floor(m.left / 60) + ':' + String(m.left % 60).padStart(2, '0');
+  }
+
+  // input at 10 Hz
+  setInterval(() => {
+    if (!ws || ws.readyState !== 1) return;
+    let x = 0, y = 0;
+    if (key) { for (const k of key) { if (k === 'a' || k === 'ArrowLeft') x -= 1; if (k === 'd' || k === 'ArrowRight') x += 1; if (k === 'w' || k === 'ArrowUp') y -= 1; if (k === 's' || k === 'ArrowDown') y += 1; } }
+    ws.send(JSON.stringify({ t: 'input', x, y }));
+  }, 100);
+
+  setInterval(() => {
+    if (!ws || ws.readyState !== 1) return;
+    const id = 'p' + (++seq);
+    pings.set(id, performance.now());
+    ws.send(JSON.stringify({ t: 'ping', id }));
+    $('ping').textContent = (pingMs === null ? '—' : pingMs) + ' ms';
+    $('ping2').textContent = (pingMs === null ? '—' : pingMs + ' ms');
+  }, 1000);
+
+  async function refreshStats() {
+    try {
+      const s = await fetch('/stats').then(r => r.json());
+      $('cnow').textContent = s.connectionsNow + ' متصل';
+      $('stats').innerHTML =
+        '<div>متصلين دلوقتي<b>' + s.connectionsNow + '</b></div>' +
+        '<div>أعلى عدد متزامن<b>' + s.peakConcurrent + '</b></div>' +
+        '<div>رسايل داخلة<b>' + s.msgsIn + '</b></div>' +
+        '<div>رسايل خارجة<b>' + s.msgsOut + '</b></div>' +
+        '<div>متوسط التيك<b>' + s.avgTickMs + ' ms</b></div>' +
+        '<div>أقصى تيك<b>' + s.tickMsMax + ' ms</b></div>' +
+        '<div>غرف<b>' + s.rooms + '</b></div>' +
+        '<div>رام<b>' + s.rssMb + ' MB</b></div>';
+    } catch (e) {}
+  }
+  setInterval(refreshStats, 2000); refreshStats();
+
+  $('btnCreate').onclick = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'create', name: $('name').value, roomName: 'ماتش ' + ($('name').value || '') })); };
+  $('btnSolo').onclick = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'create', name: $('name').value || 'Adam', roomName: 'تجربة' })); };
+  $('btnRefresh').onclick = () => ws?.send(JSON.stringify({ t: 'hello', name: $('name').value }));
+  $('btnStart').onclick = () => ws?.send(JSON.stringify({ t: 'start' }));
+  $('btnLeave').onclick = () => { ws?.send(JSON.stringify({ t: 'leave' })); $('roomCard').style.display = 'none'; $('loginCard').style.display = ''; };
+  $('btnChat').onclick = () => { const v = $('chatIn').value.trim(); if (v) { ws?.send(JSON.stringify({ t: 'chat', m: v })); $('chatIn').value = ''; } };
+
+  key = new Set();
+  addEventListener('keydown', e => key.add(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+  addEventListener('keyup', e => key.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+
+  connect();
+})();
+</script>
+</body>
+</html>
