@@ -49,7 +49,17 @@
 </header>
 
 <main>
-  <div class="card" id="loginCard">
+  <div class="card" id="authCard" style="display:none">
+    <h2>كود الدخول</h2>
+    <label for="codeIn">السيرفر مقفول. اكتب الكود اللي معاك</label>
+    <input id="codeIn" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="الكود">
+    <div class="row" style="margin-top:10px">
+      <button id="btnAuth">دخول</button>
+    </div>
+    <div class="meta" id="authMsg" style="margin-top:8px;min-height:16px"></div>
+  </div>
+
+  <div class="card" id="loginCard" style="display:none">
     <h2>ادخل السيرفر</h2>
     <label for="name">اسمك في اللعبة</label>
     <input id="name" maxlength="20" placeholder="مثال: Adam5XD" value="">
@@ -108,7 +118,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0, pendingBot = false, vsBot = false;
+  let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0, pendingBot = false, vsBot = false, locked = false, authed = false;
   let key = null; // WASD/arrows state
   const canvas = $('pitch'), ctx = canvas.getContext('2d');
 
@@ -129,7 +139,15 @@
     };
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (m.t === 'welcome') { myId = m.id; renderRooms(m.rooms); }
+      if (m.t === 'welcome') {
+        myId = m.id; locked = !!m.locked; authed = !!m.authed;
+        if (locked && !authed) { $('authCard').style.display = ''; $('loginCard').style.display = 'none'; $('codeIn').focus(); }
+        else { authed = true; $('authCard').style.display = 'none'; $('loginCard').style.display = ''; renderRooms(m.rooms); }
+      }
+      else if (m.t === 'auth_ok') {
+        authed = true; $('authCard').style.display = 'none'; $('loginCard').style.display = '';
+        $('authMsg').textContent = ''; renderRooms(m.rooms);
+      }
       else if (m.t === 'lobby') renderRooms(m.rooms);
       else if (m.t === 'room') {
         room = m.room; renderRoom();
@@ -143,7 +161,11 @@
       }
       else if (m.t === 'chat') addChat(m.from + ': ' + m.m);
       else if (m.t === 'fulltime') { addChat('نهاية الماتش ' + m.score.h + ' - ' + m.score.a); room = m.room; renderRoom(); }
-      else if (m.t === 'err') addChat('⚠ ' + m.msg);
+      else if (m.t === 'err') {
+        if (m.auth) {
+          $('authMsg').textContent = m.msg + (m.triesLeft !== undefined ? ' (فاضل ' + m.triesLeft + ' محاولات)' : '');
+        } else addChat('⚠ ' + m.msg);
+      }
     };
   }
 
@@ -235,6 +257,15 @@
     } catch (e) {}
   }
   setInterval(refreshStats, 2000); refreshStats();
+
+  $('btnAuth').onclick = () => {
+    const code = $('codeIn').value.trim();
+    if (!code) { $('authMsg').textContent = 'اكتب الكود الأول'; return; }
+    if (!ws || ws.readyState !== 1) { $('authMsg').textContent = 'مش متصل بالسيرفر، استنى ثانية'; return; }
+    ws.send(JSON.stringify({ t: 'auth', code }));
+    $('authMsg').textContent = 'بيتحقق...';
+  };
+  $('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnAuth').click(); });
 
   $('btnCreate').onclick = () => { if (ws?.readyState === 1) { vsBot = false; ws.send(JSON.stringify({ t: 'create', name: $('name').value, roomName: 'ماتش ' + ($('name').value || '') })); } };
   $('btnBot').onclick = () => {

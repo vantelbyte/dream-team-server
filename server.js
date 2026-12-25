@@ -6,6 +6,9 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 8080;
+// كود الدخول: لو المتغير ده متظبط على Render، مفيش حد يقدر يعمل غرفة أو يدخلها من غيره
+const ACCESS_CODE = (process.env.ACCESS_CODE || '').trim();
+const MAX_TRIES = 5;
 const TICK_HZ = Number(process.env.TICK_HZ || 10);
 const ROOM_CAPACITY = Number(process.env.ROOM_CAPACITY || 60); // 50 players + headroom
 const MATCH_SECONDS = Number(process.env.MATCH_SECONDS || 180);
@@ -173,7 +176,8 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
-      version: 2,
+      version: 3,
+      locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
       playersInRooms: [...rooms.values()].reduce((a, r) => a + r.players.size, 0),
@@ -201,19 +205,41 @@ const wss = new WebSocketServer({ server });
 
 wss.on('connection', (ws, req) => {
   const id = nextId++;
-  const c = { id, name: 'Player' + id, ws, room: null, connectedAt: Date.now(), rttLast: null };
+  const c = { id, name: 'Player' + id, ws, room: null, connectedAt: Date.now(), rttLast: null, authed: !ACCESS_CODE, tries: 0 };
   clients.set(id, c);
   stats.connectionsTotal++;
   stats.connectionsNow = clients.size;
   if (clients.size > stats.peakConcurrent) stats.peakConcurrent = clients.size;
 
-  send(c, { t: 'welcome', id, rooms: lobbyList(), tickHz: TICK_HZ });
+  send(c, { t: 'welcome', id, locked: !!ACCESS_CODE, authed: c.authed, rooms: c.authed ? lobbyList() : [], tickHz: TICK_HZ });
 
   ws.on('message', (raw) => {
     stats.msgsIn++;
     stats.bytesIn += raw.length;
     let m;
     try { m = JSON.parse(raw); } catch { return; }
+
+    // ---- بوابة كود الدخول ----
+    if (ACCESS_CODE && !c.authed) {
+      if (m.t === 'auth') {
+        const given = String(m.code || '').trim();
+        if (given && given === ACCESS_CODE) {
+          c.authed = true;
+          send(c, { t: 'auth_ok', rooms: lobbyList(), tickHz: TICK_HZ });
+        } else {
+          c.tries++;
+          setTimeout(() => {
+            send(c, { t: 'err', msg: 'الكود غلط', auth: true, triesLeft: Math.max(0, MAX_TRIES - c.tries) });
+            if (c.tries >= MAX_TRIES) { try { c.ws.close(); } catch (e) {} }
+          }, 400);
+        }
+        return;
+      }
+      if (m.t === 'ping') { send(c, { t: 'pong', id: m.id, srv: Date.now() }); return; }
+      send(c, { t: 'err', msg: 'محتاج كود الدخول الأول', auth: true });
+      return;
+    }
+
     switch (m.t) {
       case 'hello':
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
