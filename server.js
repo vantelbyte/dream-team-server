@@ -42,6 +42,7 @@ function newRoom(name) {
     name: name || `غرفة ${id}`,
     state: 'lobby',
     players: new Map(),
+    bots: new Map(),
     ball: { x: 0, y: 0, vx: 0, vy: 0 },
     score: { h: 0, a: 0 },
     tick: 0,
@@ -74,21 +75,52 @@ function broadcast(room, obj, exceptId) {
 }
 
 function roomView(r) {
+  const humans = [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: p.ready, isBot: false }));
+  const bots = [...r.bots.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: true, isBot: true }));
   return {
     id: r.id,
     name: r.name,
     state: r.state,
-    count: r.players.size,
+    count: r.players.size + r.bots.size,
+    humans: r.players.size,
+    bots: r.bots.size,
     cap: ROOM_CAPACITY,
     score: r.score,
-    players: [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: p.ready })),
+    players: humans.concat(bots),
   };
+}
+
+// بوت واحد بياخد الفريق التاني لما الغرفة فيها لاعب حقيقي واحد بس
+function spawnBot(r) {
+  const human = [...r.players.values()][0];
+  if (!human) return null;
+  const team = human.team === 'h' ? 'a' : 'h';
+  const bot = {
+    id: 'bot-' + r.id,
+    name: 'بوت',
+    team,
+    isBot: true,
+    x: team === 'h' ? -20 : 20,
+    y: 0,
+    ix: 0,
+    iy: 0,
+    kickAt: 0,
+  };
+  r.bots.clear();
+  r.bots.set(bot.id, bot);
+  return bot;
+}
+
+function clearBots(r) {
+  if (!r.bots.size) return false;
+  r.bots.clear();
+  return true;
 }
 
 function lobbyList() {
   return [...rooms.values()]
     .filter(r => r.players.size > 0 || Date.now() - r.createdAt < 10 * 60 * 1000)
-    .map(r => ({ id: r.id, name: r.name, state: r.state, count: r.players.size, cap: ROOM_CAPACITY }));
+    .map(r => ({ id: r.id, name: r.name, state: r.state, count: r.players.size + r.bots.size, cap: ROOM_CAPACITY }));
 }
 
 function broadcastLobby() {
@@ -109,7 +141,10 @@ function joinRoom(c, id) {
     id: c.id, name: c.name, team, ready: false,
     x: team === 'h' ? -20 : 20, y: 0, ix: 0, iy: 0,
   };
+  // لاعب حقيقي دخل: البوت يقف ويسيب مكانه
+  const hadBot = clearBots(r);
   r.players.set(c.id, p);
+  if (hadBot) broadcast(r, { t: 'chat', from: 'السيرفر', m: 'البوت خرج، اللاعب الحقيقي دخل مكانه' });
   c.room = r.id;
   send(c, { t: 'room', room: roomView(r), you: c.id });
   broadcast(r, { t: 'room', room: roomView(r) }, c.id);
@@ -138,6 +173,8 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
+      version: 2,
+      bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
       playersInRooms: [...rooms.values()].reduce((a, r) => a + r.players.size, 0),
       tickHz: TICK_HZ,
@@ -212,8 +249,22 @@ wss.on('connection', (ws, req) => {
         r.startedAt = Date.now();
         r.score = { h: 0, a: 0 };
         r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
-        for (const p of r.players.values()) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
+        for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
         broadcast(r, { t: 'kickoff', room: roomView(r), seconds: MATCH_SECONDS });
+        break;
+      }
+      case 'playbot': {
+        const r = rooms.get(c.room);
+        if (!r) break;
+        if (r.players.size !== 1) { send(c, { t: 'err', msg: 'البوت بيدخل لما تكون لوحدك في الغرفة' }); break; }
+        const bot = spawnBot(r);
+        if (!bot) break;
+        r.state = 'playing';
+        r.startedAt = Date.now();
+        r.score = { h: 0, a: 0 };
+        r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
+        for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
+        broadcast(r, { t: 'kickoff', room: roomView(r), seconds: MATCH_SECONDS, vsBot: true });
         break;
       }
       case 'input': {
@@ -257,6 +308,37 @@ setInterval(() => {
   for (const r of rooms.values()) {
     if (r.state !== 'playing') continue;
     const b = r.ball;
+    const now = Date.now();
+    if (r.freezeUntil && now < r.freezeUntil) { r.tick++; broadcast(r, { t: 'snap', k: r.tick, b: [0, 0], s: [r.score.h, r.score.a], p: [...r.players.values(), ...r.bots.values()].map(p => [p.id, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]), left: Math.max(0, MATCH_SECONDS - Math.floor((now - r.startedAt) / 1000)) }); continue; }
+    // عقل البوت: يجري ورا الكورة، ولما يوصله يشوطها ناحية مرمى الخصم
+    for (const bot of r.bots.values()) {
+      const goalX = bot.team === 'h' ? 52 : -52;
+      const dx = b.x - bot.x, dy = b.y - bot.y;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      if (dist > 2) {
+        bot.ix = dx / dist;
+        bot.iy = dy / dist;
+      } else {
+        // قريب من الكورة: يزقها ناحية المرمى
+        bot.ix = Math.sign(goalX - bot.x) || 1;
+        bot.iy = (-bot.y) / 40;
+        if (now - bot.kickAt > 700) {
+          const kx = goalX - b.x, ky = -b.y;
+          const kn = Math.hypot(kx, ky) || 1;
+          b.vx += (kx / kn) * 18;
+          b.vy += (ky / kn) * 18;
+          bot.kickAt = now;
+        }
+      }
+      bot.x = Math.max(-52, Math.min(52, bot.x + bot.ix * 17 * dt));
+      bot.y = Math.max(-34, Math.min(34, bot.y + bot.iy * 17 * dt));
+      const bdx = b.x - bot.x, bdy = b.y - bot.y;
+      const bd = Math.hypot(bdx, bdy);
+      if (bd < 1.6 && bd > 0.001) {
+        b.vx += (bdx / bd) * 14 * dt;
+        b.vy += (bdy / bd) * 14 * dt;
+      }
+    }
     // player movement
     for (const p of r.players.values()) {
       p.x = Math.max(-52, Math.min(52, p.x + p.ix * 18 * dt));
@@ -269,18 +351,18 @@ setInterval(() => {
       }
     }
     b.x += b.vx * dt; b.y += b.vy * dt;
-    b.vx *= 0.985; b.vy *= 0.985;
+    b.vx *= 0.975; b.vy *= 0.975;
     if (b.y > 34) { b.y = 34; b.vy *= -0.6; }
     if (b.y < -34) { b.y = -34; b.vy *= -0.6; }
-    if (b.x > 52) { r.score.h++; b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; }
-    if (b.x < -52) { r.score.a++; b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; }
+    if (b.x > 52) { r.score.h++; b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; r.freezeUntil = now + 1500; }
+    if (b.x < -52) { r.score.a++; b.x = 0; b.y = 0; b.vx = 0; b.vy = 0; r.freezeUntil = now + 1500; }
     r.tick++;
     const snap = {
       t: 'snap',
       k: r.tick,
       b: [Math.round(b.x * 10) / 10, Math.round(b.y * 10) / 10],
       s: [r.score.h, r.score.a],
-      p: [...r.players.values()].map(p => [p.id, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
+      p: [...r.players.values(), ...r.bots.values()].map(p => [p.id, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10]),
       left: Math.max(0, MATCH_SECONDS - Math.floor((Date.now() - r.startedAt) / 1000)),
     };
     broadcast(r, snap);

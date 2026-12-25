@@ -50,6 +50,7 @@
     <input id="name" maxlength="20" placeholder="مثال: Adam5XD" value="">
     <div class="row" style="margin-top:10px">
       <button id="btnCreate">اعمل غرفة</button>
+      <button id="btnBot" style="background:#b8791f">العب قصاد بوت</button>
       <button id="btnSolo" class="alt">جرّب غرفة لوحدك</button>
     </div>
   </div>
@@ -92,7 +93,7 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0;
+  let ws = null, myId = null, room = null, pingMs = null, pings = new Map(), seq = 0, pendingBot = false, vsBot = false;
   let key = null; // WASD/arrows state
   const canvas = $('pitch'), ctx = canvas.getContext('2d');
 
@@ -115,8 +116,11 @@
       let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (m.t === 'welcome') { myId = m.id; renderRooms(m.rooms); }
       else if (m.t === 'lobby') renderRooms(m.rooms);
-      else if (m.t === 'room') { room = m.room; renderRoom(); }
-      else if (m.t === 'kickoff') { room = m.room; renderRoom(); }
+      else if (m.t === 'room') {
+        room = m.room; renderRoom();
+        if (pendingBot) { pendingBot = false; ws.send(JSON.stringify({ t: 'playbot' })); }
+      }
+      else if (m.t === 'kickoff') { room = m.room; vsBot = !!m.vsBot || (room && room.bots > 0); renderRoom(); }
       else if (m.t === 'snap') draw(m);
       else if (m.t === 'pong') {
         const sent = pings.get(m.id);
@@ -146,13 +150,14 @@
   function renderRoom() {
     $('loginCard').style.display = 'none';
     $('roomCard').style.display = '';
-    $('roomTitle').textContent = 'غرفة ' + room.id + ' — ' + room.name;
+    $('roomTitle').textContent = 'غرفة ' + room.id + ' — ' + room.name + (room.bots ? ' (ضد بوت)' : '');
     $('pcount').textContent = room.count + '/' + room.cap;
     $('score').textContent = room.score.h + ' - ' + room.score.a;
     const ul = $('players'); ul.innerHTML = '';
     for (const p of room.players) {
       const li = document.createElement('li');
-      li.innerHTML = '<span>' + p.name + (p.id === myId ? ' (انت)' : '') + '</span><span class="meta">' + (p.team === 'h' ? 'فريقي' : 'الخصم') + '</span>';
+      const who = p.isBot ? '🤖 بوت' : (p.team === 'h' ? 'فريقي' : 'الخصم');
+      li.innerHTML = '<span>' + p.name + (p.id === myId ? ' (انت)' : '') + '</span><span class="meta">' + who + '</span>';
       ul.appendChild(li);
     }
   }
@@ -216,7 +221,13 @@
   }
   setInterval(refreshStats, 2000); refreshStats();
 
-  $('btnCreate').onclick = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'create', name: $('name').value, roomName: 'ماتش ' + ($('name').value || '') })); };
+  $('btnCreate').onclick = () => { if (ws?.readyState === 1) { vsBot = false; ws.send(JSON.stringify({ t: 'create', name: $('name').value, roomName: 'ماتش ' + ($('name').value || '') })); } };
+  $('btnBot').onclick = () => {
+    if (!ws || ws.readyState !== 1) return;
+    if (room) { vsBot = true; ws.send(JSON.stringify({ t: 'playbot' })); return; }
+    pendingBot = true; vsBot = true;
+    ws.send(JSON.stringify({ t: 'create', name: $('name').value || 'Adam', roomName: 'قصاد بوت' }));
+  };
   $('btnSolo').onclick = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ t: 'create', name: $('name').value || 'Adam', roomName: 'تجربة' })); };
   $('btnRefresh').onclick = () => ws?.send(JSON.stringify({ t: 'hello', name: $('name').value }));
   $('btnStart').onclick = () => ws?.send(JSON.stringify({ t: 'start' }));
