@@ -77,9 +77,27 @@ function broadcast(room, obj, exceptId) {
   }
 }
 
+// تشكيلة اللاعب: ١١ عنصر كحد أقصى، اسم لحد ٤٠ حرف، مركز من الأربعة، تقييم ١-٩٩
+const POSITIONS = new Set(['GK', 'DF', 'MF', 'FW']);
+function sanitizeSquad(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const item of raw.slice(0, 11)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const n = typeof item.n === 'string' ? item.n.trim().slice(0, 40) : '';
+    if (!n) continue;
+    const pos = typeof item.p === 'string' ? item.p.trim().toUpperCase() : '';
+    if (!POSITIONS.has(pos)) continue;
+    const rv = Number(item.r);
+    if (!Number.isFinite(rv) || Math.round(rv) !== rv || rv < 1 || rv > 99) continue;
+    out.push({ n, p: pos, r: Math.round(rv) });
+  }
+  return out.length ? out : null;
+}
+
 function roomView(r) {
-  const humans = [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: p.ready, isBot: false }));
-  const bots = [...r.bots.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: true, isBot: true }));
+  const humans = [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: p.ready, isBot: false, squad: p.squad || null }));
+  const bots = [...r.bots.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: true, isBot: true, squad: p.squad || null }));
   return {
     id: r.id,
     name: r.name,
@@ -143,6 +161,7 @@ function joinRoom(c, id) {
   const p = {
     id: c.id, name: c.name, team, ready: false,
     x: team === 'h' ? -20 : 20, y: 0, ix: 0, iy: 0,
+    squad: c.squad || null,
   };
   // لاعب حقيقي دخل: البوت يقف ويسيب مكانه
   const hadBot = clearBots(r);
@@ -176,7 +195,7 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
-      version: 3,
+      version: 4,
       locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
@@ -244,18 +263,29 @@ wss.on('connection', (ws, req) => {
     }
 
     switch (m.t) {
-      case 'hello':
+      case 'hello': {
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
+        const sq = sanitizeSquad(m.squad);
+        if (sq) c.squad = sq;
+        // لو اللاعب في غرفة، التشكيلة الجديدة تظهر للي في الغرفة على طول
+        const hr = rooms.get(c.room);
+        if (hr) {
+          const hp = hr.players.get(c.id);
+          if (hp && sq) { hp.squad = sq; broadcast(hr, { t: 'room', room: roomView(hr) }); }
+        }
         send(c, { t: 'lobby', rooms: lobbyList() });
         break;
+      }
       case 'create': {
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
+        { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
         const r = newRoom(m.roomName);
         joinRoom(c, r.id);
         break;
       }
       case 'join':
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
+        { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
         joinRoom(c, String(m.room));
         break;
       case 'leave':
