@@ -196,7 +196,7 @@ const server = http.createServer((req, res) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
     const ext = path.extname(p);
     const type = ext === '.html' ? 'text/html; charset=utf-8' : ext === '.js' ? 'text/javascript' : 'text/plain';
-    res.writeHead(200, { 'content-type': type });
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
     res.end(data);
   });
 });
