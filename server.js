@@ -11,7 +11,7 @@ const ACCESS_CODE = (process.env.ACCESS_CODE || '').trim();
 const MAX_TRIES = 5;
 const TICK_HZ = Number(process.env.TICK_HZ || 10);
 const ROOM_CAPACITY = Number(process.env.ROOM_CAPACITY || 60); // 50 players + headroom
-const MATCH_SECONDS = Number(process.env.MATCH_SECONDS || 180);
+const MATCH_SECONDS = Number(process.env.MATCH_SECONDS || 120); // مدة الماتش الأونلاين دقيقتين
 
 const t0 = Date.now();
 const stats = {
