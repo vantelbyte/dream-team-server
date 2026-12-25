@@ -95,6 +95,15 @@ function sanitizeSquad(raw) {
   return out.length ? out : null;
 }
 
+function remainingSeconds(r) {
+  if (!r.startedAt) return MATCH_SECONDS;
+  return Math.max(0, MATCH_SECONDS - Math.floor((Date.now() - r.startedAt) / 1000));
+}
+
+function kickoffMsg(r, extra) {
+  return Object.assign({ t: 'kickoff', room: roomView(r), seconds: MATCH_SECONDS, left: remainingSeconds(r), startedAt: r.startedAt }, extra || {});
+}
+
 function roomView(r) {
   const humans = [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: p.ready, isBot: false, squad: p.squad || null }));
   const bots = [...r.bots.values()].map(p => ({ id: p.id, name: p.name, team: p.team, ready: true, isBot: true, squad: p.squad || null }));
@@ -170,6 +179,8 @@ function joinRoom(c, id) {
   c.room = r.id;
   send(c, { t: 'room', room: roomView(r), you: c.id });
   broadcast(r, { t: 'room', room: roomView(r) }, c.id);
+  // لو الماتش شغال بالفعل، اللاعب الجديد لازم يستلم kickoff عشان يبدأ يعرض الماتش
+  if (r.state === 'playing') send(c, kickoffMsg(r, { resume: true }));
   broadcastLobby();
 }
 
@@ -195,7 +206,7 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
-      version: 4,
+      version: 5,
       locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
@@ -303,18 +314,24 @@ wss.on('connection', (ws, req) => {
       }
       case 'start': {
         const r = rooms.get(c.room);
-        if (!r || r.state === 'playing') break;
+        if (!r) break;
+        if (r.state === 'playing') {
+          // الماتش بدأ خلاص (ممكن يكون لاعب تاني سبق): نبعتله kickoff هو كمان بدل ما نطنشه
+          send(c, kickoffMsg(r, { resume: true }));
+          break;
+        }
         r.state = 'playing';
         r.startedAt = Date.now();
         r.score = { h: 0, a: 0 };
         r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
         for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
-        broadcast(r, { t: 'kickoff', room: roomView(r), seconds: MATCH_SECONDS });
+        broadcast(r, kickoffMsg(r));
         break;
       }
       case 'playbot': {
         const r = rooms.get(c.room);
         if (!r) break;
+        if (r.state === 'playing' && r.bots.size) { send(c, kickoffMsg(r, { resume: true, vsBot: true })); break; }
         if (r.players.size !== 1) { send(c, { t: 'err', msg: 'البوت بيدخل لما تكون لوحدك في الغرفة' }); break; }
         const bot = spawnBot(r);
         if (!bot) break;
@@ -323,7 +340,7 @@ wss.on('connection', (ws, req) => {
         r.score = { h: 0, a: 0 };
         r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
         for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
-        broadcast(r, { t: 'kickoff', room: roomView(r), seconds: MATCH_SECONDS, vsBot: true });
+        broadcast(r, kickoffMsg(r, { vsBot: true }));
         break;
       }
       case 'input': {
