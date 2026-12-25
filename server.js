@@ -230,7 +230,10 @@ wss.on('connection', (ws, req) => {
           c.tries++;
           setTimeout(() => {
             send(c, { t: 'err', msg: 'الكود غلط', auth: true, triesLeft: Math.max(0, MAX_TRIES - c.tries) });
-            if (c.tries >= MAX_TRIES) { try { c.ws.close(); } catch (e) {} }
+            if (c.tries >= MAX_TRIES) {
+              try { c.ws.close(); } catch (e) {}
+              setTimeout(() => { try { c.ws.terminate(); } catch (e) {} }, 800);
+            }
           }, 400);
         }
         return;
