@@ -131,7 +131,6 @@
     ws = new WebSocket(url());
     ws.onopen = () => {
       $('conn').textContent = 'متصل'; $('conn').className = 'pill ok';
-      ws.send(JSON.stringify({ t: 'hello', name: $('name').value || undefined }));
     };
     ws.onclose = () => {
       $('conn').textContent = 'غير متصل'; $('conn').className = 'pill bad';
@@ -141,12 +140,22 @@
       let m; try { m = JSON.parse(ev.data); } catch { return; }
       if (m.t === 'welcome') {
         myId = m.id; locked = !!m.locked; authed = !!m.authed;
-        if (locked && !authed) { $('authCard').style.display = ''; $('loginCard').style.display = 'none'; $('codeIn').focus(); }
-        else { authed = true; $('authCard').style.display = 'none'; $('loginCard').style.display = ''; renderRooms(m.rooms); }
+        if (locked && !authed) {
+          $('authCard').style.display = ''; $('loginCard').style.display = 'none';
+          $('lobbyCard').style.display = 'none'; $('authMsg').textContent = '';
+          $('codeIn').focus();
+        } else {
+          authed = true; $('authCard').style.display = 'none';
+          $('loginCard').style.display = ''; $('lobbyCard').style.display = '';
+          renderRooms(m.rooms);
+          ws.send(JSON.stringify({ t: 'hello', name: $('name').value || undefined }));
+        }
       }
       else if (m.t === 'auth_ok') {
-        authed = true; $('authCard').style.display = 'none'; $('loginCard').style.display = '';
+        authed = true; $('authCard').style.display = 'none';
+        $('loginCard').style.display = ''; $('lobbyCard').style.display = '';
         $('authMsg').textContent = ''; renderRooms(m.rooms);
+        ws.send(JSON.stringify({ t: 'hello', name: $('name').value || undefined }));
       }
       else if (m.t === 'lobby') renderRooms(m.rooms);
       else if (m.t === 'room') {
