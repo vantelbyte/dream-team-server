@@ -64,10 +64,22 @@
     <label for="name">اسمك في اللعبة</label>
     <input id="name" maxlength="20" placeholder="مثال: Adam5XD" value="">
     <div class="row" style="margin-top:10px">
-      <button id="btnCreate">اعمل غرفة</button>
+      <button id="btnSearch">ابحث عن ماتش أونلاين</button>
+      <button id="btnCreate" class="alt">اعمل غرفة</button>
       <button id="btnBot" style="background:#b8791f">العب قصاد بوت</button>
       <button id="btnSolo" class="alt">جرّب غرفة لوحدك</button>
     </div>
+  </div>
+
+  <div class="card" id="searchCard" style="display:none">
+    <h2>جاري البحث عن لاعب…</h2>
+    <div class="grid2" style="margin-bottom:10px">
+      <div>مستني<b id="qwait">0</b></div>
+      <div>في الطابور<b id="qpos">1</b></div>
+      <div>بوت بعد<b id="qbot">—</b></div>
+      <div>حالتك<b id="qstatus">بحث</b></div>
+    </div>
+    <button id="btnCancel" class="alt" style="width:100%">بطّل البحث</button>
   </div>
 
   <div class="card" id="lobbyCard">
@@ -167,6 +179,26 @@
         renderRoom();
         if (pendingBot) { pendingBot = false; ws.send(JSON.stringify({ t: 'playbot' })); }
       }
+      else if (m.t === 'queue') {
+        if (m.status === 'waiting') {
+          $('searchCard').style.display = ''; $('loginCard').style.display = 'none';
+          $('qwait').textContent = m.waited + ' ث';
+          $('qpos').textContent = m.pos + ' / ' + m.players;
+          $('qbot').textContent = m.botIn ? (Math.max(0, m.botIn - m.waited) + ' ث') : 'مقفول';
+          $('qstatus').textContent = 'بيدور…';
+        } else if (m.status === 'cancelled') {
+          $('searchCard').style.display = 'none'; $('loginCard').style.display = '';
+        }
+      }
+      else if (m.t === 'matched') {
+        room = m.room;
+        const mine = room.players.find(p => p.id === myId);
+        if (mine) myTeam = mine.team;
+        vsBot = !!m.vsBot;
+        $('searchCard').style.display = 'none';
+        addChat('اتجمعت مع ' + (m.opponent.isBot ? 'بوت' : m.opponent.name) + ' بعد ' + m.waitedSec + ' ثانية');
+        renderRoom();
+      }
       else if (m.t === 'kickoff') {
         room = m.room; vsBot = !!m.vsBot || (room && room.bots > 0);
         me.x = myTeam === 'h' ? -20 : 20; me.y = 0; opp = null; lastSnapAt = 0;
@@ -206,6 +238,7 @@
 
   function renderRoom() {
     $('loginCard').style.display = 'none';
+    $('searchCard').style.display = 'none';
     $('roomCard').style.display = '';
     $('roomTitle').textContent = 'غرفة ' + room.id + ' — ' + room.name + (room.bots ? ' (ضد بوت)' : '');
     $('pcount').textContent = room.count + '/' + room.cap;
@@ -300,6 +333,9 @@
         '<div>متوسط التيك<b>' + s.avgTickMs + ' ms</b></div>' +
         '<div>أقصى تيك<b>' + s.tickMsMax + ' ms</b></div>' +
         '<div>غرف<b>' + s.rooms + '</b></div>' +
+        '<div>في الطابور<b>' + (s.queued ?? 0) + '</b></div>' +
+        '<div>ماتشات تجمعت<b>' + ((s.matchmaking && s.matchmaking.matches) ?? 0) + '</b></div>' +
+        '<div>متوسط الانتظار<b>' + ((s.matchmaking && s.matchmaking.avgWaitSec) ?? 0) + ' ث</b></div>' +
         '<div>رام<b>' + s.rssMb + ' MB</b></div>';
     } catch (e) {}
   }
@@ -314,6 +350,17 @@
   };
   $('codeIn').addEventListener('keydown', e => { if (e.key === 'Enter') $('btnAuth').click(); });
 
+  $('btnSearch').onclick = () => {
+    if (!ws || ws.readyState !== 1) return;
+    vsBot = false;
+    $('searchCard').style.display = ''; $('loginCard').style.display = 'none';
+    $('qwait').textContent = '0 ث'; $('qstatus').textContent = 'بيدور…';
+    ws.send(JSON.stringify({ t: 'queue', name: $('name').value || undefined }));
+  };
+  $('btnCancel').onclick = () => {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'queue', cancel: true }));
+    $('searchCard').style.display = 'none'; $('loginCard').style.display = '';
+  };
   $('btnCreate').onclick = () => { if (ws?.readyState === 1) { vsBot = false; ws.send(JSON.stringify({ t: 'create', name: $('name').value, roomName: 'ماتش ' + ($('name').value || '') })); } };
   $('btnBot').onclick = () => {
     if (!ws || ws.readyState !== 1) return;

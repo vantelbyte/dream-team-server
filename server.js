@@ -12,6 +12,9 @@ const MAX_TRIES = 5;
 const TICK_HZ = Number(process.env.TICK_HZ || 10);
 const ROOM_CAPACITY = Number(process.env.ROOM_CAPACITY || 60); // 50 players + headroom
 const MATCH_SECONDS = Number(process.env.MATCH_SECONDS || 120); // مدة الماتش الأونلاين دقيقتين
+// ماتش ميكينج: لو مفيش لاعب تاني بعد الثواني دي، اللاعب يتجمع مع بوت (0 = البوت مقفول والانتظار مفتوح)
+const QUEUE_BOT_SECONDS = Math.max(0, Number(process.env.QUEUE_BOT_SECONDS ?? 15));
+const QUEUE_MAX = Number(process.env.QUEUE_MAX || 500);
 
 const t0 = Date.now();
 const stats = {
@@ -31,6 +34,10 @@ const stats = {
 const clients = new Map(); // id -> client
 const rooms = new Map();   // id -> room
 let nextId = 1;
+
+// ---- طابور الماتش ميكينج: أول اتنين يدخلوا يتجمعوا أوتوماتيك في غرفة ----
+const queue = []; // [{ id, at }] أول واحد في الأول
+const mmStats = { joins: 0, cancels: 0, matches: 0, botMatches: 0, waitTotalMs: 0, waitMaxMs: 0, lastMatchAt: null };
 
 function roomId() {
   let s;
@@ -157,6 +164,126 @@ function clearBots(r) {
   return true;
 }
 
+// ---------- ماتش ميكينج ----------
+function queueIndex(id) {
+  for (let i = 0; i < queue.length; i++) if (queue[i].id === id) return i;
+  return -1;
+}
+
+function queueRemove(id) {
+  const i = queueIndex(id);
+  if (i === -1) return false;
+  queue.splice(i, 1);
+  return true;
+}
+
+function queueState(c) {
+  const i = queueIndex(c.id);
+  const entry = i === -1 ? null : queue[i];
+  return {
+    t: 'queue',
+    status: entry ? 'waiting' : 'idle',
+    pos: i + 1,
+    waited: entry ? Math.round((Date.now() - entry.at) / 1000) : 0,
+    players: queue.length,
+    botIn: QUEUE_BOT_SECONDS, // لو مفيش حد بعد كام ثانية يجيلك بوت
+  };
+}
+
+function pruneQueue() {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const c = clients.get(queue[i].id);
+    if (!c || !c.authed) queue.splice(i, 1);
+  }
+}
+
+function addPlayerToRoom(r, c, team) {
+  const p = {
+    id: c.id, name: c.name, team, ready: true,
+    x: team === 'h' ? -20 : 20, y: 0, ix: 0, iy: 0,
+    squad: c.squad || null,
+  };
+  r.players.set(c.id, p);
+  c.room = r.id;
+  return p;
+}
+
+function startMatch(r) {
+  r.state = 'playing';
+  r.startedAt = Date.now();
+  r.score = { h: 0, a: 0 };
+  r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
+  for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
+  return r.startedAt;
+}
+
+function matchedMsg(c, r, opponent, waitedMs, vsBot) {
+  return {
+    t: 'matched',
+    you: c.id,
+    room: roomView(r),
+    opponent: { id: opponent.id, name: opponent.name, team: opponent.team, isBot: !!opponent.isBot, squad: opponent.squad || null },
+    seconds: MATCH_SECONDS,
+    left: remainingSeconds(r),
+    startedAt: r.startedAt,
+    vsBot: !!vsBot,
+    waitedSec: Math.round(waitedMs / 1000),
+  };
+}
+
+// لاعبين حقيقيين: غرفة واحدة، فريقين، والماتش يبدأ على طول
+function pairPlayers(cA, cB, waitA, waitB) {
+  const r = newRoom('ماتش سريع');
+  r.mm = true;
+  const pA = addPlayerToRoom(r, cA, 'h');
+  const pB = addPlayerToRoom(r, cB, 'a');
+  startMatch(r);
+  send(cA, matchedMsg(cA, r, pB, waitA, false));
+  send(cB, matchedMsg(cB, r, pA, waitB, false));
+  send(cA, kickoffMsg(r));
+  send(cB, kickoffMsg(r));
+  mmStats.matches++;
+  mmStats.waitTotalMs += waitA + waitB;
+  mmStats.waitMaxMs = Math.max(mmStats.waitMaxMs, waitA, waitB);
+  mmStats.lastMatchAt = new Date().toISOString();
+  broadcastLobby();
+  return r;
+}
+
+// مفيش لاعب تاني: اللاعب يتجمع مع بوت عشان ميقعدش مستني
+function pairWithBot(c, waitedMs) {
+  const r = newRoom('ماتش تدريب');
+  r.mm = true;
+  addPlayerToRoom(r, c, 'h');
+  const bot = spawnBot(r);
+  if (!bot) return null;
+  startMatch(r);
+  send(c, matchedMsg(c, r, bot, waitedMs, true));
+  send(c, kickoffMsg(r, { vsBot: true }));
+  mmStats.botMatches++;
+  mmStats.waitTotalMs += waitedMs;
+  mmStats.waitMaxMs = Math.max(mmStats.waitMaxMs, waitedMs);
+  mmStats.lastMatchAt = new Date().toISOString();
+  broadcastLobby();
+  return r;
+}
+
+function tryMatch() {
+  pruneQueue();
+  while (queue.length >= 2) {
+    const a = queue.shift();
+    const b = queue.shift();
+    const ca = clients.get(a.id);
+    const cb = clients.get(b.id);
+    if (!ca || !cb) {
+      if (cb) queue.unshift(b);
+      if (ca) queue.unshift(a);
+      continue;
+    }
+    pairPlayers(ca, cb, Date.now() - a.at, Date.now() - b.at);
+  }
+}
+
 function lobbyList() {
   return [...rooms.values()]
     .filter(r => r.players.size > 0 || Date.now() - r.createdAt < 10 * 60 * 1000)
@@ -216,7 +343,18 @@ const server = http.createServer((req, res) => {
       uptimeSec: Math.round((Date.now() - t0) / 1000),
       avgTickMs: stats.ticks ? +(stats.tickMsTotal / stats.ticks).toFixed(3) : 0,
       tickMsMax: +stats.tickMsMax.toFixed(3),
-      version: 6,
+      version: 7,
+      queued: queue.length,
+      matchmaking: {
+        joins: mmStats.joins,
+        cancels: mmStats.cancels,
+        matches: mmStats.matches,
+        botMatches: mmStats.botMatches,
+        avgWaitSec: (mmStats.matches + mmStats.botMatches) ? +((mmStats.waitTotalMs / 1000) / (mmStats.matches + mmStats.botMatches)).toFixed(1) : 0,
+        maxWaitSec: +(mmStats.waitMaxMs / 1000).toFixed(1),
+        lastMatchAt: mmStats.lastMatchAt,
+        botFallbackSec: QUEUE_BOT_SECONDS,
+      },
       locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
       rooms: rooms.size,
@@ -298,6 +436,7 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'create': {
+        queueRemove(c.id);
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
         { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
         const r = newRoom(m.roomName);
@@ -305,14 +444,33 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'join':
+        queueRemove(c.id);
         if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
         { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
         joinRoom(c, String(m.room));
         break;
       case 'leave':
+        queueRemove(c.id);
         leaveRoom(c);
         send(c, { t: 'lobby', rooms: lobbyList() });
         break;
+      case 'queue': {
+        // {t:'queue'} = ابحثلي عن خصم، {t:'queue', cancel:true} = بطّل البحث
+        if (m.cancel) {
+          if (queueRemove(c.id)) { mmStats.cancels++; send(c, { t: 'queue', status: 'cancelled' }); }
+          break;
+        }
+        if (typeof m.name === 'string' && m.name.trim()) c.name = m.name.trim().slice(0, 20);
+        { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
+        if (c.room) leaveRoom(c);
+        queueRemove(c.id);
+        if (queue.length >= QUEUE_MAX) { send(c, { t: 'err', msg: 'الطابور مليان دلوقتي، جرّب تاني بعد شوية' }); break; }
+        queue.push({ id: c.id, at: Date.now() });
+        mmStats.joins++;
+        send(c, queueState(c));
+        tryMatch();
+        break;
+      }
       case 'ready': {
         const r = rooms.get(c.room);
         if (!r) break;
@@ -410,6 +568,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
+    queueRemove(c.id);
     leaveRoom(c);
     clients.delete(id);
     stats.connectionsNow = clients.size;
@@ -417,6 +576,24 @@ wss.on('connection', (ws, req) => {
   });
   ws.on('error', () => {});
 });
+
+// ---- طابور الماتش ميكينج: تجميع + بوت بعد مهلة + تحديث الانتظار للاعبين ----
+setInterval(() => {
+  tryMatch();
+  pruneQueue();
+  const now = Date.now();
+  // لو فاضل واحد بس في الطابور وعدّت المهلة، هاته مع بوت
+  if (QUEUE_BOT_SECONDS > 0 && queue.length === 1 && now - queue[0].at >= QUEUE_BOT_SECONDS * 1000) {
+    const entry = queue.shift();
+    const c = clients.get(entry.id);
+    if (c) pairWithBot(c, now - entry.at);
+  }
+  // كل ثانية: قول لكل واحد في الطابور هو مستني قد إيه
+  for (const entry of queue) {
+    const c = clients.get(entry.id);
+    if (c) send(c, queueState(c));
+  }
+}, 1000);
 
 // ---- match simulation + snapshot loop ----
 const dt = 1 / TICK_HZ;
