@@ -12,8 +12,10 @@ const MAX_TRIES = 5;
 const TICK_HZ = Number(process.env.TICK_HZ || 10);
 const ROOM_CAPACITY = Number(process.env.ROOM_CAPACITY || 60); // 50 players + headroom
 const MATCH_SECONDS = Number(process.env.MATCH_SECONDS || 120); // مدة الماتش الأونلاين دقيقتين
-// ماتش ميكينج: لو مفيش لاعب تاني بعد الثواني دي، اللاعب يتجمع مع بوت (0 = البوت مقفول والانتظار مفتوح)
-const QUEUE_BOT_SECONDS = Math.max(0, Number(process.env.QUEUE_BOT_SECONDS ?? 15));
+// ماتش ميكينج: مفيش بوت أوتوماتيك. الطابور يستنى لحد ما يجي حد، واللعبة تعرض زرار «العب ضد ذكاء اصطناعي» بعد AI_OFFER_SECONDS
+const QUEUE_BOT_SECONDS = Math.max(0, Number(process.env.QUEUE_BOT_SECONDS ?? 0));
+// بعد الثواني دي اللعبة تعرض زرار البوت (السيرفر بس بيقول الرقم في waited/aiAfter)
+const AI_OFFER_SECONDS = Math.max(1, Number(process.env.AI_OFFER_SECONDS || 60));
 const QUEUE_MAX = Number(process.env.QUEUE_MAX || 500);
 
 const t0 = Date.now();
@@ -186,7 +188,8 @@ function queueState(c) {
     pos: i + 1,
     waited: entry ? Math.round((Date.now() - entry.at) / 1000) : 0,
     players: queue.length,
-    botIn: QUEUE_BOT_SECONDS, // لو مفيش حد بعد كام ثانية يجيلك بوت
+    botIn: QUEUE_BOT_SECONDS, // 0 = مفيش بوت أوتوماتيك
+    aiAfter: AI_OFFER_SECONDS, // بعد الثواني دي اللعبة تعرض «العب ضد ذكاء اصطناعي»
   };
 }
 
@@ -354,6 +357,7 @@ const server = http.createServer((req, res) => {
         maxWaitSec: +(mmStats.waitMaxMs / 1000).toFixed(1),
         lastMatchAt: mmStats.lastMatchAt,
         botFallbackSec: QUEUE_BOT_SECONDS,
+        aiOfferSec: AI_OFFER_SECONDS,
       },
       locked: !!ACCESS_CODE,
       bots: [...rooms.values()].reduce((a, r) => a + r.bots.size, 0),
@@ -497,17 +501,30 @@ wss.on('connection', (ws, req) => {
         break;
       }
       case 'playbot': {
-        const r = rooms.get(c.room);
-        if (!r) break;
+        // من غير غرفة (واقف في الطابور مثلًا): يطلع من الطابور ويبدأ ماتش بوت على طول
+        let r = rooms.get(c.room);
+        if (!r) {
+          const qi = queueIndex(c.id);
+          const waitedMs = qi === -1 ? 0 : Date.now() - queue[qi].at;
+          if (qi !== -1) queue.splice(qi, 1);
+          { const sq = sanitizeSquad(m.squad); if (sq) c.squad = sq; }
+          const nr = newRoom('ماتش تدريب');
+          nr.mm = true;
+          addPlayerToRoom(nr, c, 'h');
+          const nb = spawnBot(nr);
+          if (!nb) { send(c, { t: 'err', msg: 'مش قادر أبدأ ماتش بوت دلوقتي' }); break; }
+          startMatch(nr);
+          send(c, matchedMsg(c, nr, nb, waitedMs, true));
+          send(c, kickoffMsg(nr, { vsBot: true }));
+          mmStats.botMatches++;
+          broadcastLobby();
+          break;
+        }
         if (r.state === 'playing' && r.bots.size) { send(c, kickoffMsg(r, { resume: true, vsBot: true })); break; }
         if (r.players.size !== 1) { send(c, { t: 'err', msg: 'البوت بيدخل لما تكون لوحدك في الغرفة' }); break; }
         const bot = spawnBot(r);
         if (!bot) break;
-        r.state = 'playing';
-        r.startedAt = Date.now();
-        r.score = { h: 0, a: 0 };
-        r.ball = { x: 0, y: 0, vx: 0, vy: 0 };
-        for (const p of [...r.players.values(), ...r.bots.values()]) { p.x = p.team === 'h' ? -20 : 20; p.y = 0; }
+        startMatch(r);
         broadcast(r, kickoffMsg(r, { vsBot: true }));
         break;
       }

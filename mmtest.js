@@ -43,6 +43,7 @@ function player(label, opts = {}) {
   st.input = (x, y, k) => { if (ws.readyState === 1) { ws.send(JSON.stringify({ t: 'state', x, y, vx: x, vy: y, anim: 'run', k })); st.sent++; } };
   st.score = (goal) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'score', goal })); };
   st.cancel = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'queue', cancel: true })); };
+  st.playbot = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'playbot', name: label, squad: opts.squad })); };
   st.close = () => ws.close();
   return st;
 }
@@ -76,13 +77,31 @@ async function main() {
   }
 
   if (mode === 'bot') {
+    // مفيش بوت أوتوماتيك: لازم يفضل مستني بعد المهلة
     const p = player('لوحده', { squad: squad('B') });
-    for (let i = 0; i < 40 && !p.kickoff; i++) await wait(500);
+    for (let i = 0; i < 36 && !p.kickoff; i++) await wait(500);
     console.log(JSON.stringify({
+      gotMatch: !!p.kickoff, waited: p.queueMsgs.length ? p.queueMsgs[p.queueMsgs.length - 1].waited : 0,
+      aiAfter: p.queueMsgs.length ? p.queueMsgs[p.queueMsgs.length - 1].aiAfter : null,
+      botIn: p.queueMsgs.length ? p.queueMsgs[p.queueMsgs.length - 1].botIn : null,
+      errs: p.errs,
+    }, null, 1));
+    p.close(); process.exit(0);
+  }
+
+  if (mode === 'ai') {
+    // اللاعب بيدوس «العب ضد ذكاء اصطناعي» وهو في الطابور
+    const p = player('عايز-بوت', { squad: squad('I') });
+    await wait(3500);
+    const beforeQueue = p.queueMsgs.length;
+    p.playbot();
+    for (let i = 0; i < 30 && !p.kickoff; i++) await wait(300);
+    console.log(JSON.stringify({
+      queueMsgsBeforePlaybot: beforeQueue,
       matchedAt: p.matchedAt, kickoffAt: p.kickoffAt,
       opponent: p.matched && p.matched.opponent, vsBot: p.matched && p.matched.vsBot,
-      waitedSec: p.matched && p.matched.waitedSec, seconds: p.kickoff && p.kickoff.seconds,
-      errs: p.errs,
+      seconds: p.kickoff && p.kickoff.seconds, errs: p.errs,
+      queueMsgsAfter: p.queueMsgs.length,
     }, null, 1));
     p.close(); process.exit(0);
   }

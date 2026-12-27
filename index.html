@@ -79,6 +79,7 @@
       <div>بوت بعد<b id="qbot">—</b></div>
       <div>حالتك<b id="qstatus">بحث</b></div>
     </div>
+    <button id="btnAI" style="width:100%;background:#b8791f;display:none;margin-bottom:8px">العب ضد ذكاء اصطناعي</button>
     <button id="btnCancel" class="alt" style="width:100%">بطّل البحث</button>
   </div>
 
@@ -186,6 +187,7 @@
           $('qpos').textContent = m.pos + ' / ' + m.players;
           $('qbot').textContent = m.botIn ? (Math.max(0, m.botIn - m.waited) + ' ث') : 'مقفول';
           $('qstatus').textContent = 'بيدور…';
+          $('btnAI').style.display = (m.waited >= (m.aiAfter || 60)) ? '' : 'none';
         } else if (m.status === 'cancelled') {
           $('searchCard').style.display = 'none'; $('loginCard').style.display = '';
         }
@@ -354,8 +356,13 @@
     if (!ws || ws.readyState !== 1) return;
     vsBot = false;
     $('searchCard').style.display = ''; $('loginCard').style.display = 'none';
-    $('qwait').textContent = '0 ث'; $('qstatus').textContent = 'بيدور…';
+    $('qwait').textContent = '0 ث'; $('qstatus').textContent = 'بيدور…'; $('btnAI').style.display = 'none';
     ws.send(JSON.stringify({ t: 'queue', name: $('name').value || undefined }));
+  };
+  $('btnAI').onclick = () => {
+    if (!ws || ws.readyState !== 1) return;
+    vsBot = true;
+    ws.send(JSON.stringify({ t: 'playbot', name: $('name').value || undefined }));
   };
   $('btnCancel').onclick = () => {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'queue', cancel: true }));
